@@ -34,6 +34,7 @@ Trigger codes
     11-18          rule intro screen onset (scene id, order of first appearance in the CSV)
     scenario onset = 100 + 10*template + cell, cell: 1 off, 2 under, 3 over, 4 core
                      e.g. 114 = LETTER/core, 122 = WRONG/under, 133 = RULE/over
+    71 / 72 / 73   nominal scenario audio offset (onset + clip duration), audio mode only
     41 / 42 / 43   response screen onset: LETTER / WRONG / RULE
     51 / 52        response: left key / right key
 """
@@ -373,15 +374,26 @@ class Trigger:
 # ----------------------------------------------------------------------------------
 # PsychoPy helpers
 # ----------------------------------------------------------------------------------
-def open_window(windowed):
+def open_window(windowed, screen=0):
     from psychopy import visual
-    win = visual.Window(fullscr=not windowed, size=(1280, 800), color="grey", units="height",
-                        allowGUI=windowed)
+    size = (1280, 800)
+    if not windowed:           # fullscreen: ask for the real screen size (macOS Retina mismatch)
+        try:
+            from pyglet import canvas
+            scr = canvas.get_display().get_screens()[screen]
+            size = (scr.width, scr.height)
+        except Exception:
+            pass
+    win = visual.Window(fullscr=not windowed, size=size, color="grey", units="height",
+                        allowGUI=windowed, screen=screen, checkTiming=False)
+    for _ in range(3):         # a few flips so the window really appears
+        win.flip()
     try:                       # macOS: bring the window to the front and give it keyboard focus
         win.winHandle.activate()
     except Exception:
         pass
-    print("If keys are not detected: click once on the PsychoPy window.")
+    print(f"Window: {'windowed' if windowed else 'fullscreen'} {size}. "
+          "If keys are not detected: click once on the PsychoPy window.")
     return win
 
 
@@ -418,14 +430,26 @@ def run(args, blocks, stim_dir, yes_side):
 
     sounds, intro_sounds = {}, {}
     if use_audio:
-        if args.audio_backend == "sounddevice":
+        make_sound = None
+        if args.audio_backend in ("ptb", "pygame"):
+            try:
+                patch_entry_points()
+                from psychopy import prefs
+                prefs.hardware["audioLib"] = [args.audio_backend]
+                if args.audio_backend == "ptb":
+                    prefs.hardware["audioLatencyMode"] = 3     # low-latency mode
+                if args.audio_device:
+                    prefs.hardware["audioDevice"] = [args.audio_device]
+                from psychopy import sound
+                first = blocks[0]["rule_blocks"][0]["trials"][0]["audio_file"]
+                sound.Sound(resolve_behavior(stim_dir, first))   # fails here if the backend is broken
+                make_sound = sound.Sound
+                print(f"Audio: PsychoPy {args.audio_backend} backend")
+            except Exception as e:
+                print(f"WARNING: {args.audio_backend} backend failed ({e}); falling back to sounddevice")
+        if make_sound is None:
             make_sound = SdSound
-        else:
-            patch_entry_points()
-            from psychopy import prefs
-            prefs.hardware["audioLib"] = [args.audio_backend]
-            from psychopy import sound
-            make_sound = sound.Sound
+            print("Audio: sounddevice backend")
         for blk in blocks:
             for rb in blk["rule_blocks"]:
                 if rb["scene"] not in intro_sounds:
@@ -434,7 +458,7 @@ def run(args, blocks, stim_dir, yes_side):
                     if tr["audio_file"] not in sounds:
                         sounds[tr["audio_file"]] = make_sound(resolve_behavior(stim_dir, tr["audio_file"]))
 
-    win = open_window(args.windowed)
+    win = open_window(args.windowed, args.screen)
     fps = win.getActualFrameRate() or 60.0
     clock = core.Clock()
     resp_clock = core.Clock()   # reset on the flip that shows the response screen
@@ -508,7 +532,7 @@ def run(args, blocks, stim_dir, yes_side):
 
     fields = ["participant", "yes_side", "block", "template", "template_name", "rule_pos", "trial_in_rule",
               "trial", "scene", "rule_id", "condition", "congruency", "letter_viol", "purpose_viol", "item",
-              "key", "answer", "rt", "t_intro", "t_scenario", "t_response_screen",
+              "key", "answer", "rt", "t_intro", "t_scenario", "audio_dur", "t_audio_offset", "t_response_screen",
               "yes_prop_tfm", "audio_file", "question", "origin", "rule_text", "scenario"]
     fh = open(out_path, "w", newline="", encoding="utf-8")
     wr = csv.DictWriter(fh, fieldnames=fields)
@@ -535,10 +559,17 @@ def run(args, blocks, stim_dir, yes_side):
                     snd = sounds.get(tr["audio_file"]) if use_audio else None
                     dur = (snd.getDuration() + AUDIO_TAIL) if snd is not None else SCENARIO_DUR
                     txt.text = tr["scenario"]
-                    show([txt] if use_text else [fix], dur, code=100 + 10 * t + cell, stamp_into=ts,
-                         name="t_scenario", on_flip=(snd.play if snd is not None else None))
+                    stims = [txt] if use_text else [fix]
+                    a_dur = None
                     if snd is not None:
+                        a_dur = snd.getDuration()
+                        show(stims, a_dur, code=100 + 10 * t + cell, stamp_into=ts,
+                             name="t_scenario", on_flip=snd.play)
+                        # nominal audio offset (onset + clip duration), marked on the first tail frame
+                        show(stims, AUDIO_TAIL, code=70 + t, stamp_into=ts, name="t_audio_offset")
                         snd.stop()
+                    else:
+                        show(stims, SCENARIO_DUR, code=100 + 10 * t + cell, stamp_into=ts, name="t_scenario")
                     show([fix], jit(DELAY))
                     # response screen: question + fixed YES/NO sides
                     prompt.text = rb["question"]
@@ -576,6 +607,8 @@ def run(args, blocks, stim_dir, yes_side):
                         letter_viol=tr["letter_viol"], purpose_viol=tr["purpose_viol"], item=tr["item"],
                         key=key or "", answer=answer, rt=f"{rt:.4f}" if rt is not None else "",
                         t_intro=ts_intro.get("t_intro"), t_scenario=ts.get("t_scenario"),
+                        audio_dur=f"{a_dur:.4f}" if a_dur is not None else "",
+                        t_audio_offset=ts.get("t_audio_offset"),
                         t_response_screen=ts.get("t_response_screen"), yes_prop_tfm=tr["yes_prop_tfm"],
                         audio_file=tr["audio_file"], question=rb["question"], origin=tr["origin"],
                         rule_text=tr["rule_text"], scenario=tr["scenario"]))
@@ -599,11 +632,14 @@ def main(argv=None):
     ap.add_argument("--stim", default=os.path.join(here, "stimuli_es_with_audio.csv"))
     ap.add_argument("--scenario", choices=["audio", "text", "both"], default="audio",
                     help="how the scenario is presented (default: audio)")
-    ap.add_argument("--audio-backend", choices=["sounddevice", "ptb", "pygame"], default="sounddevice",
-                    help="sound player: sounddevice (default; pip install sounddevice soundfile) or PsychoPy's "
-                         "ptb / pygame. ptb has the best timing but needs psychtoolbox to load.")
+    ap.add_argument("--audio-backend", choices=["sounddevice", "ptb", "pygame"], default="ptb",
+                    help="sound player: ptb (default, best timing; falls back to sounddevice if it cannot load), "
+                         "sounddevice, or pygame.")
+    ap.add_argument("--audio-device", default=None, help="output device name for ptb, e.g. \"MacBook Pro Speakers\"")
     ap.add_argument("--templates", default="letter,wrong,rule",
                     help="which template blocks to run (order is still counterbalanced)")
+    ap.add_argument("--delay", type=float, nargs=2, metavar=("MIN", "MAX"), default=None,
+                    help="jittered gap (s) between scenario end and the response screen (default 0.5 0.8)")
     ap.add_argument("--n-rules", type=int, default=None,
                     help="quick test: only this many rules per template block")
     ap.add_argument("--n-trials", type=int, default=None,
@@ -613,6 +649,7 @@ def main(argv=None):
     ap.add_argument("--trigger", choices=["none", "parallel", "serial"], default="none")
     ap.add_argument("--port", default=None)
     ap.add_argument("--windowed", action="store_true")
+    ap.add_argument("--screen", type=int, default=0, help="which monitor for fullscreen (0 = main, 1 = second)")
     ap.add_argument("--dry-run", action="store_true", help="build and check the design, then exit")
     ap.add_argument("--keytest", action="store_true", help="show which keys PsychoPy detects")
     args = ap.parse_args(argv)
@@ -622,6 +659,9 @@ def main(argv=None):
         return
     if args.participant is None:
         ap.error("--participant is required")
+    if args.delay:
+        global DELAY
+        DELAY = (min(args.delay), max(args.delay))
 
     stim = load_stimuli(args.stim)
     stim_dir = os.path.dirname(os.path.abspath(args.stim))
