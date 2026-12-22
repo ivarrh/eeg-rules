@@ -1,3 +1,211 @@
+# CoMPEL EEG pilot (T3.2): install, setup and trial runs
+
+PsychoPy experiment with Spanish audio scenarios and a yes/no question. 8 rules x 4 conditions x 3 items = 96 scenarios, asked under 3 question templates (letter, wrong, rule) = 288 trials per full session.
+
+## 1. Files
+
+Keep these together in one folder (for example `eeg-rules`):
+
+| File                        | What it is                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------ |
+| `eeg_pilot.py`              | The experiment                                                                       |
+| `stimuli_es_with_audio.csv` | Stimulus table (96 scenarios, rules, norms)                                          |
+| `audio/behaviors/`          | 96 scenario clips, for example `shoot_core_73.wav`                                   |
+| `audio/intros/`             | 16 intro clips: `<scene>_origin.wav` and `<scene>_rule.wav` for each of the 8 scenes |
+| `audio_durations.py`        | Reports clip durations by condition (optional)                                       |
+| `critical_words.csv`        | Draft letter and spirit words per clip (optional, for later markers)                 |
+
+Do not copy the `.venv` folder to another computer. Rebuild it (section 2).
+
+## 2. Install
+
+Use Python 3.10. Work in Terminal (Mac) or PowerShell (Windows), not inside VS Code.
+
+### Mac
+
+```
+brew install python@3.10 libusb portaudio
+cd ~/Documents/VSCode/eeg-rules
+python3.10 -m venv .venv
+source .venv/bin/activate
+python --version
+```
+
+The last line must print Python 3.10.x. Then:
+
+```
+pip install --upgrade pip
+pip install psychopy sounddevice soundfile numpy
+```
+
+(Homebrew itself comes from brew.sh if `brew --version` fails.)
+
+### Windows
+
+Install Python 3.10 (64-bit) from python.org and tick "Add python.exe to PATH". Then in PowerShell:
+
+```
+cd C:\eeg-rules
+py -3.10 -m venv .venv
+.venv\Scripts\Activate.ps1
+python --version
+pip install --upgrade pip
+pip install psychopy sounddevice soundfile numpy
+```
+
+If PowerShell refuses to run the activate script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+
+### Every new terminal
+
+Activate the venv first. The prompt then starts with `(.venv)`.
+
+```
+cd ~/Documents/VSCode/eeg-rules
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+```
+
+To copy the exact package versions to another computer, run `pip freeze > requirements.txt` on the working one and `pip install -r requirements.txt` on the new one.
+
+## 3. Check the setup
+
+Run these in order from the experiment folder.
+
+1. Design and files:
+
+```
+python eeg_pilot.py --participant 1 --dry-run
+```
+
+Expect "design OK" and "behavior audio found: 96/96", and an intro audio line for each of the 8 scenes.
+
+2. Keyboard (small window, prints every key; Esc or q quits):
+
+```
+python eeg_pilot.py --keytest
+```
+
+3. Clip durations (optional):
+
+```
+python audio_durations.py
+```
+
+Aim for similar mean durations across the four conditions (within about 0.2 s). The current clips differ by condition (over is longest), so check the output before real data.
+
+## 4. Trial runs
+
+Start from Terminal or PowerShell. A fullscreen window started from VS Code can stay hidden behind it.
+
+Quick run (2 rules, 2 trials each, no trigger hardware):
+
+```
+python eeg_pilot.py --participant 99 --n-rules 2 --n-trials 2 --trigger none
+```
+
+Check that:
+
+- the terminal prints "Audio: PsychoPy ptb backend" and "Window: fullscreen";
+- you hear the intro audio, then the scenario audio;
+- the response screen shows the question with YES and NO on fixed sides;
+- a CSV appears in the `data` folder.
+
+One template only (96 trials):
+
+```
+python eeg_pilot.py --participant 1 --templates letter --trigger none
+```
+
+Full session (3 template blocks, 288 trials, about 45 to 60 minutes with breaks):
+
+```
+python eeg_pilot.py --participant 1 --trigger none
+```
+
+Use a new participant number for each person. Esc quits at any time. Delete test data (participants 99 and so on) before real recording.
+
+### Design in brief
+
+- The three template blocks run in a counterbalanced order (by participant).
+- Within a block, all 8 rules appear in random order. Each rule is introduced once (origin story, rule and purpose, with narrated audio), then its 12 scenarios follow.
+- Scenarios are audio. After a short delay the question appears with YES and NO. The side of YES is fixed for the whole session and set by participant parity (override with `--yes-side left|right`).
+- Responses use the left and right arrow keys, with a 5 s limit.
+
+## 5. Options
+
+| Option                                     | What it does                                               |
+| ------------------------------------------ | ---------------------------------------------------------- |
+| `--participant N`                          | Participant number (required)                              |
+| `--dry-run`                                | Build and check the design, then exit                      |
+| `--keytest`                                | Show which keys PsychoPy detects                           |
+| `--windowed`                               | Small window with a visible cursor (for testing)           |
+| `--screen N`                               | Monitor for fullscreen (0 main, 1 second)                  |
+| `--scenario audio\|text\|both`             | How scenarios are presented (default audio)                |
+| `--templates letter,wrong,rule`            | Which template blocks to run                               |
+| `--n-rules N`, `--n-trials N`              | Shorten the run for testing                                |
+| `--yes-side left\|right`                   | Override the YES side                                      |
+| `--delay MIN MAX`                          | Jittered delay before the question (s)                     |
+| `--audio-backend ptb\|sounddevice\|pygame` | Sound player (default ptb, falls back to sounddevice)      |
+| `--audio-device "NAME"`                    | Sound output by name, for example `"MacBook Pro Speakers"` |
+| `--trigger none\|parallel\|serial`         | Trigger output (default none)                              |
+| `--port ADDR`                              | Parallel port address or serial device                     |
+| `--pulse S`                                | Trigger pulse length in s (default 0.01)                   |
+| `--lab fa2`                                | Lab preset: parallel port `0xD800`, 10 ms pulse            |
+| `--stim FILE`                              | Use another stimulus CSV                                   |
+
+## 6. Output
+
+One CSV per run in `data/`, named `sub-<NN>_<date>_<time>_trials.csv`, with one row per trial: participant, yes_side, block, template, rule position, scene, condition, letter_viol, purpose_viol, item, key, answer, rt, code_scenario, timestamps (t_intro, t_scenario, t_audio_offset, t_response_screen), audio_dur, audio_file and the texts shown. Rows are written after every trial, so a crash or Esc keeps the data so far.
+
+Align the EEG to the CSV by event order: the nth scenario trigger in the recording is the nth row.
+
+## 7. EEG triggers
+
+Use `--trigger none` everywhere except in the lab. In the lab add `--lab fa2` (parallel port `0xD800`, 10 ms pulse, taken from the lab's own task template). Confirm the port address with the lab technician before the first recording.
+
+| Code            | Event                                                                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 61 / 62 / 63    | Template block start: letter / wrong / rule                                                                                                        |
+| 91              | Template block end                                                                                                                                 |
+| 81-88           | Rule intro screen onset (rule id 1 to 8)                                                                                                           |
+| 161-184         | Scenario onset = 150 + 10 x template + cell (cell: 1 off, 2 under, 3 over, 4 core). Example: 164 = letter/core, 172 = wrong/under, 183 = rule/over |
+| 71 / 72 / 73    | Nominal audio offset (onset plus clip duration)                                                                                                    |
+| 101 / 102 / 103 | Response screen onset: letter / wrong / rule                                                                                                       |
+| 51 / 52         | Response key: left / right                                                                                                                         |
+| 255             | End of run (also after Esc)                                                                                                                        |
+
+The codes avoid those used by the lab's other task (10-48, 111-148, 211-248). A full session sends 895 triggers (894 plus the end code). After a test recording, check that the EEG file has that many events.
+
+Before real data, measure the delay between the trigger and the sound (microphone or audio line into the amplifier). Audio latency depends on the lab's sound device, and the lab's 25 ms visual delay does not apply to audio.
+
+## 8. Troubleshooting
+
+| Symptom                                                     | Cause                                     | Fix                                                         |
+| ----------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------- |
+| `source: no such file or directory: .venv/bin/activate`     | The venv does not exist here              | Recreate it (section 2)                                     |
+| `cannot import name 'visual' from 'psychopy'`               | PsychoPy not installed in the active venv | Activate the venv, then `pip install psychopy`              |
+| `unrecognized arguments: --audio-backend`                   | Old copy of `eeg_pilot.py`                | Copy the latest file                                        |
+| `entry_points() got an unexpected keyword argument 'group'` | Python 3.9                                | Recreate the venv with Python 3.10                          |
+| `symbol not found ... _libusb_bulk_transfer`                | ptb audio cannot load                     | `brew install libusb`, or use `--audio-backend sounddevice` |
+| Space or keys do nothing                                    | Window lacks keyboard focus               | Click the PsychoPy window once; test with `--keytest`       |
+| Fullscreen shows only VS Code                               | Window opened behind it                   | Start from Terminal or PowerShell, or use `--windowed`      |
+| `Aborted by user`                                           | You pressed Esc                           | Normal exit                                                 |
+| "No default speaker specified"                              | PsychoPy picked the first sound device    | Harmless; set `--audio-device` to choose                    |
+| "Monitor specification not found"                           | No monitor profile                        | Harmless                                                    |
+
+If none of these fits, rerun the failing command and keep the last 30 lines of output.
+
+## 9. Before the first lab recording
+
+- [ ] Port address and cable confirmed (default in `--lab fa2`: `0xD800`)
+- [ ] Short test recording: 895 triggers per full session, codes as in section 7
+- [ ] Audio-to-trigger delay measured
+- [ ] Sound output chosen with `--audio-device`
+- [ ] Clip durations balanced across conditions (`audio_durations.py`)
+- [ ] Spanish question wordings confirmed
+- [ ] Test data (participant 99) deleted
+
+## 10. Previous notes
+
 1. Generar audios (carpeta audio)
 
 - marcadores verbo/conflicto?

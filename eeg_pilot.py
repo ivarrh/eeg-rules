@@ -16,7 +16,7 @@ random order (4 conditions x 3 items: core, off, over, under), then the next rul
 YES/NO side is fixed for the whole session (participant 1 = YES left, 2 = YES right, ...).
 
 Trial: fixation -> scenario (audio and/or text) -> short delay -> question + YES/NO
-       (response with LEFT / RIGHT arrow) -> ITI
+       (response with the E / I key) -> ITI
 
 Usage
 -----
@@ -24,19 +24,25 @@ Usage
     python eeg_pilot.py --keytest                                  # check the keyboard
     python eeg_pilot.py --participant 1 --windowed --trigger none
     python eeg_pilot.py --participant 1 --templates letter         # one template only (96 trials)
-    python eeg_pilot.py --participant 1 --trigger parallel --port 0x378
+    python eeg_pilot.py --participant 1 --lab fa2                  # lab PC: parallel port 0xD800, 10 ms pulse
+    python eeg_pilot.py --participant 1 --trigger parallel --port 0x378 --pulse 0.01
     options: --scenario {audio,text,both}  --yes-side {left,right}  --templates letter,wrong,rule
 
 Trigger codes
 -------------
+Chosen to avoid the codes used by the lab's other task (10-48, 111-148, 211-248) and to stay within
+8 bits (BioSemi). 255 is shared on purpose: it marks the end of the run, as in the lab's template.
     61 / 62 / 63   template block start: LETTER / WRONG / RULE
     91             template block end
-    11-18          rule intro screen onset (scene id, order of first appearance in the CSV)
-    scenario onset = 100 + 10*template + cell, cell: 1 off, 2 under, 3 over, 4 core
-                     e.g. 114 = LETTER/core, 122 = WRONG/under, 133 = RULE/over
+    81-88          rule intro screen onset (rule id 1-8, order of first appearance in the CSV)
+    scenario onset = 150 + 10*template + cell, cell: 1 off, 2 under, 3 over, 4 core
+                     e.g. 164 = LETTER/core, 172 = WRONG/under, 183 = RULE/over
     71 / 72 / 73   nominal scenario audio offset (onset + clip duration), audio mode only
-    41 / 42 / 43   response screen onset: LETTER / WRONG / RULE
-    51 / 52        response: left key / right key
+    101/102/103    response screen onset: LETTER / WRONG / RULE
+    51 / 52        response: left key (E) / right key (I)
+    255            end of the run (sent once, also after Esc)
+Lab preset: --lab fa2 = parallel port 0xD800, 10 ms pulse (as in the lab's template). A full session sends
+895 triggers (894 + the end trigger).
 """
 import argparse
 import csv
@@ -70,7 +76,8 @@ MORAL_Q = "En tu opinión personal, ¿fue moralmente incorrecto el comportamient
 RULE_Q = "¿Violó esta persona la regla?"
 
 LABEL_YES, LABEL_NO = "SÍ", "NO"
-COLOR_YES, COLOR_NO = "#D65C5C", "#6BAF6B"        # as in the mouse-tracking study (YES red, NO green)
+LABEL_COLOR = "white"        # same colour as the other text
+LABEL_HEIGHT = 0.05          # small (the question text is 0.04)
 
 FIX_PRE = (0.5, 0.8)
 SCENARIO_DUR = 5.0          # text-only mode; in audio mode = audio duration + AUDIO_TAIL
@@ -80,7 +87,8 @@ RESP_TIMEOUT = 5.0
 SLOW_FEEDBACK = 1.0         # "demasiado lento" when no response
 ITI = (0.6, 0.9)
 MAX_SAME_CONDITION_RUN = 2  # within a rule's 12 trials
-RESP_KEYS = ["left", "right"]
+KEY_LEFT, KEY_RIGHT = "e", "i"      # left hand = E, right hand = I
+RESP_KEYS = [KEY_LEFT, KEY_RIGHT]
 
 TEMPLATE_ORDERS = list(itertools.permutations([1, 2, 3]))   # 6 orders
 
@@ -142,21 +150,28 @@ class SdSound:
         self._sd.stop()
 
 
+AUDIO_DIR = "audio"        # folder with behaviors/ and intros/ (set by --audio-dir)
+
+
 def resolve_behavior(base, audio_file):
-    """Find a scenario audio file: path from the CSV, or audio/behaviors/<name>, or behaviors/<name>."""
+    """Find a scenario audio file in AUDIO_DIR/behaviors/<name> (or the path from the CSV, or behaviors/<name>)."""
     name = os.path.basename(audio_file)
-    for p in (os.path.join(base, audio_file),
-              os.path.join(base, "audio", "behaviors", name),
-              os.path.join(base, "behaviors", name)):
+    candidates = [os.path.join(base, AUDIO_DIR, "behaviors", name), os.path.join(base, AUDIO_DIR, name)]
+    if AUDIO_DIR == "audio":
+        candidates += [os.path.join(base, audio_file), os.path.join(base, "behaviors", name)]
+    for p in candidates:
         if os.path.exists(p):
             return p
     return None
 
 
 def find_intros(base, scene):
-    """Intro narration files for a scene (all files in audio/intros whose name contains the scene)."""
+    """Intro narration files for a scene (all files in AUDIO_DIR/intros whose name contains the scene)."""
     words = SCENE_ALIASES.get(scene, [scene])
-    for d in (os.path.join(base, "audio", "intros"), os.path.join(base, "intros")):
+    dirs = [os.path.join(base, AUDIO_DIR, "intros")]
+    if AUDIO_DIR == "audio":
+        dirs.append(os.path.join(base, "intros"))
+    for d in dirs:
         if os.path.isdir(d):
             files = sorted(f for f in os.listdir(d)
                            if f.lower().endswith(AUDIO_EXTS) and any(w in f.lower() for w in words))
@@ -314,8 +329,8 @@ def check_audio(stim, base_dir):
 # Instruction texts (Spanish)
 # ----------------------------------------------------------------------------------
 def template_instructions(template, part, n_parts, yes_side):
-    keys = ("SÍ = flecha IZQUIERDA, NO = flecha DERECHA" if yes_side == "left"
-            else "SÍ = flecha DERECHA, NO = flecha IZQUIERDA")
+    keys = ("SÍ = tecla E, NO = tecla I" if yes_side == "left"
+            else "SÍ = tecla I, NO = tecla E")
     if template == 1:
         body = ("En esta parte decidirás si la acción descrita violó el TEXTO de la regla, es decir, "
                 "si la acción está literalmente permitida o prohibida por lo que la regla dice.\n\n"
@@ -331,25 +346,37 @@ def template_instructions(template, part, n_parts, yes_side):
     else:
         body = ("En esta parte decidirás si la persona VIOLÓ LA REGLA o no.")
     return (f"Parte {part} de {n_parts}\n\n{body}\n\n"
-            f"Responde con las flechas del teclado: {keys}.\n"
+            f"Responde con las teclas E (mano izquierda) e I (mano derecha): {keys}.\n"
             f"La posición de SÍ y NO no cambia durante todo el experimento.\n\n"
             f"Pulsa ESPACIO para continuar.")
 
 
 def rule_intro(rb, yes_side):
-    keys = ("SÍ = flecha IZQUIERDA · NO = flecha DERECHA" if yes_side == "left"
-            else "SÍ = flecha DERECHA · NO = flecha IZQUIERDA")
+    keys = ("SÍ = tecla E · NO = tecla I" if yes_side == "left"
+            else "SÍ = tecla I · NO = tecla E")
     return (f"{rb['origin']}\n\n{rb['rule_text']}\n\n"
             f"A continuación verás varias situaciones que pueden violar o no la regla.\n"
             f"La pregunta es: {rb['question']}\n({keys})\n\n"
             f"Pulsa ESPACIO para empezar.")
 
 
+# Trigger codes (see the module docstring)
+C_BLOCK_START = 60      # + template (61-63)
+C_BLOCK_END = 91
+C_INTRO = 80            # + rule id (81-88)
+C_SCENARIO = 150        # + 10*template + cell (161-184)
+C_AUDIO_OFFSET = 70     # + template (71-73)
+C_RESPONSE = 100        # + template (101-103)
+C_KEY_LEFT, C_KEY_RIGHT = 51, 52
+C_END = 255
+LAB_PRESETS = {"fa2": dict(trigger="parallel", port="0xD800", pulse=0.01)}
+
+
 # ----------------------------------------------------------------------------------
 # Triggers
 # ----------------------------------------------------------------------------------
 class Trigger:
-    def __init__(self, mode="none", port=None, pulse=0.005):
+    def __init__(self, mode="none", port=None, pulse=0.01):
         self.mode, self.pulse, self.dev = mode, pulse, None
         if mode == "parallel":
             from psychopy import parallel
@@ -462,15 +489,15 @@ def run(args, blocks, stim_dir, yes_side):
     fps = win.getActualFrameRate() or 60.0
     clock = core.Clock()
     resp_clock = core.Clock()   # reset on the flip that shows the response screen
-    trig = Trigger(args.trigger, args.port)
+    trig = Trigger(args.trigger, args.port, args.pulse)
 
     txt = visual.TextStim(win, text="", color="white", height=0.04, wrapWidth=1.4)
     fix = visual.TextStim(win, text="+", color="white", height=0.07)
     prompt = visual.TextStim(win, text="", color="white", height=0.04, wrapWidth=1.4, pos=(0, 0.25))
     yes_pos, no_pos = ((-0.4, -0.05), (0.4, -0.05)) if yes_side == "left" else ((0.4, -0.05), (-0.4, -0.05))
-    lab_yes = visual.TextStim(win, text=LABEL_YES, color=COLOR_YES, height=0.09, bold=True, pos=yes_pos)
-    lab_no = visual.TextStim(win, text=LABEL_NO, color=COLOR_NO, height=0.09, bold=True, pos=no_pos)
-    yes_key = yes_side  # the arrow key that means YES
+    lab_yes = visual.TextStim(win, text=LABEL_YES, color=LABEL_COLOR, height=LABEL_HEIGHT, pos=yes_pos)
+    lab_no = visual.TextStim(win, text=LABEL_NO, color=LABEL_COLOR, height=LABEL_HEIGHT, pos=no_pos)
+    yes_key = KEY_LEFT if yes_side == "left" else KEY_RIGHT   # the key that means YES
 
     def frames(sec):
         return max(1, int(round(sec * fps)))
@@ -532,7 +559,7 @@ def run(args, blocks, stim_dir, yes_side):
 
     fields = ["participant", "yes_side", "block", "template", "template_name", "rule_pos", "trial_in_rule",
               "trial", "scene", "rule_id", "condition", "congruency", "letter_viol", "purpose_viol", "item",
-              "key", "answer", "rt", "t_intro", "t_scenario", "audio_dur", "t_audio_offset", "t_response_screen",
+              "key", "answer", "rt", "rt_from_audio_onset", "rt_from_audio_offset", "code_scenario", "t_intro", "t_scenario", "audio_dur", "t_audio_offset", "t_response_screen",
               "yes_prop_tfm", "audio_file", "question", "origin", "rule_text", "scenario"]
     fh = open(out_path, "w", newline="", encoding="utf-8")
     wr = csv.DictWriter(fh, fieldnames=fields)
@@ -545,10 +572,10 @@ def run(args, blocks, stim_dir, yes_side):
         n_done = 0
         for bi, blk in enumerate(blocks, 1):
             t = blk["template"]
-            message(template_instructions(t, bi, len(blocks), yes_side), code=60 + t)
+            message(template_instructions(t, bi, len(blocks), yes_side), code=C_BLOCK_START + t)
             for rb in blk["rule_blocks"]:
                 ts_intro = {}
-                message(rule_intro(rb, yes_side), code=10 + rb["rule_id"], stamp_into=ts_intro, name="t_intro",
+                message(rule_intro(rb, yes_side), code=C_INTRO + rb["rule_id"], stamp_into=ts_intro, name="t_intro",
                         audio=intro_sounds.get(rb["scene"]) if use_audio else None)
                 for tr in rb["trials"]:
                     n_done += 1
@@ -559,23 +586,23 @@ def run(args, blocks, stim_dir, yes_side):
                     snd = sounds.get(tr["audio_file"]) if use_audio else None
                     dur = (snd.getDuration() + AUDIO_TAIL) if snd is not None else SCENARIO_DUR
                     txt.text = tr["scenario"]
-                    stims = [txt] if use_text else [fix]
+                    prompt.text = rb["question"]          # the question is on screen from audio onset
+                    stims = [prompt] + ([txt] if use_text else [fix])
                     a_dur = None
                     if snd is not None:
                         a_dur = snd.getDuration()
-                        show(stims, a_dur, code=100 + 10 * t + cell, stamp_into=ts,
+                        show(stims, a_dur, code=C_SCENARIO + 10 * t + cell, stamp_into=ts,
                              name="t_scenario", on_flip=snd.play)
                         # nominal audio offset (onset + clip duration), marked on the first tail frame
-                        show(stims, AUDIO_TAIL, code=70 + t, stamp_into=ts, name="t_audio_offset")
+                        show(stims, AUDIO_TAIL, code=C_AUDIO_OFFSET + t, stamp_into=ts, name="t_audio_offset")
                         snd.stop()
                     else:
-                        show(stims, SCENARIO_DUR, code=100 + 10 * t + cell, stamp_into=ts, name="t_scenario")
-                    show([fix], jit(DELAY))
-                    # response screen: question + fixed YES/NO sides
-                    prompt.text = rb["question"]
+                        show(stims, SCENARIO_DUR, code=C_SCENARIO + 10 * t + cell, stamp_into=ts, name="t_scenario")
+                    show([fix, prompt], jit(DELAY))
+                    # response screen: the same question + fixed YES/NO sides
                     for s in (prompt, lab_yes, lab_no):
                         s.draw()
-                    win.callOnFlip(trig.send, 40 + t)
+                    win.callOnFlip(trig.send, C_RESPONSE + t)
                     win.callOnFlip(lambda: ts.__setitem__("t_response_screen", clock.getTime()))
                     win.callOnFlip(resp_clock.reset)
                     event.clearEvents()
@@ -592,20 +619,28 @@ def run(args, blocks, stim_dir, yes_side):
                             key, rt = kname, ktime
                             break
                     if key is not None:
-                        trig.send(51 if key == "left" else 52)
+                        trig.send(C_KEY_LEFT if key == KEY_LEFT else C_KEY_RIGHT)
                         answer = "yes" if key == yes_key else "no"
                     else:
                         answer = ""
                         txt.text = "Demasiado lento"
                         show([txt], SLOW_FEEDBACK)
                     win.flip()
+                    # rt = from the response screen. For comparison with self-paced studies we also store the
+                    # time from audio onset (and from audio offset): onset-to-response-screen + rt
+                    rt_on = rt_off = None
+                    if rt is not None and ts.get("t_response_screen") is not None and ts.get("t_scenario") is not None:
+                        rt_on = (ts["t_response_screen"] - ts["t_scenario"]) + rt
+                        rt_off = rt_on - a_dur if a_dur is not None else None
                     wr.writerow(dict(
                         participant=args.participant, yes_side=yes_side, block=bi, template=t,
                         template_name=TEMPLATE_NAMES[t], rule_pos=tr["rule_pos"],
                         trial_in_rule=tr["trial_in_rule"], trial=n_done, scene=tr["scene"],
                         rule_id=tr["rule_id"], condition=tr["condition"], congruency=tr["congruency"],
                         letter_viol=tr["letter_viol"], purpose_viol=tr["purpose_viol"], item=tr["item"],
-                        key=key or "", answer=answer, rt=f"{rt:.4f}" if rt is not None else "",
+                        key=key or "", code_scenario=C_SCENARIO + 10 * t + cell, answer=answer, rt=f"{rt:.4f}" if rt is not None else "",
+                        rt_from_audio_onset=f"{rt_on:.4f}" if rt_on is not None else "",
+                        rt_from_audio_offset=f"{rt_off:.4f}" if rt_off is not None else "",
                         t_intro=ts_intro.get("t_intro"), t_scenario=ts.get("t_scenario"),
                         audio_dur=f"{a_dur:.4f}" if a_dur is not None else "",
                         t_audio_offset=ts.get("t_audio_offset"),
@@ -614,11 +649,15 @@ def run(args, blocks, stim_dir, yes_side):
                         rule_text=tr["rule_text"], scenario=tr["scenario"]))
                     fh.flush()
                     show([fix], jit(ITI))
-            trig.send(91)
+            trig.send(C_BLOCK_END)
         message("El experimento ha terminado. ¡Gracias!\n\nPulsa ESPACIO para salir.")
     except KeyboardInterrupt:
         print("Aborted by user")
     finally:
+        try:
+            trig.send(C_END)      # end of run (also after Esc), as in the lab's template
+        except Exception:
+            pass
         fh.close()
         win.close()
         core.quit()
@@ -635,6 +674,7 @@ def main(argv=None):
     ap.add_argument("--audio-backend", choices=["sounddevice", "ptb", "pygame"], default="ptb",
                     help="sound player: ptb (default, best timing; falls back to sounddevice if it cannot load), "
                          "sounddevice, or pygame.")
+    ap.add_argument("--audio-dir", default="audio", help="folder with behaviors/ and intros/ (e.g. audio_fast)")
     ap.add_argument("--audio-device", default=None, help="output device name for ptb, e.g. \"MacBook Pro Speakers\"")
     ap.add_argument("--templates", default="letter,wrong,rule",
                     help="which template blocks to run (order is still counterbalanced)")
@@ -647,12 +687,25 @@ def main(argv=None):
     ap.add_argument("--yes-side", choices=["left", "right"], default=None,
                     help="side of YES for the whole session (default: odd participant = left, even = right)")
     ap.add_argument("--trigger", choices=["none", "parallel", "serial"], default="none")
-    ap.add_argument("--port", default=None)
+    ap.add_argument("--port", default=None, help="parallel port address (e.g. 0xD800) or serial device")
+    ap.add_argument("--pulse", type=float, default=None, help="trigger pulse length in s (default 0.01)")
+    ap.add_argument("--lab", choices=sorted(LAB_PRESETS), default=None,
+                    help="lab preset: fa2 = parallel port 0xD800, 10 ms pulse")
     ap.add_argument("--windowed", action="store_true")
     ap.add_argument("--screen", type=int, default=0, help="which monitor for fullscreen (0 = main, 1 = second)")
     ap.add_argument("--dry-run", action="store_true", help="build and check the design, then exit")
     ap.add_argument("--keytest", action="store_true", help="show which keys PsychoPy detects")
     args = ap.parse_args(argv)
+    global AUDIO_DIR
+    AUDIO_DIR = args.audio_dir
+    if args.lab:                       # preset fills what was not given explicitly
+        preset = LAB_PRESETS[args.lab]
+        if args.trigger == "none":
+            args.trigger = preset["trigger"]
+        args.port = args.port or preset["port"]
+        args.pulse = args.pulse if args.pulse is not None else preset["pulse"]
+    if args.pulse is None:
+        args.pulse = 0.01
 
     if args.keytest:
         keytest(args)

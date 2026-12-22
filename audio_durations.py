@@ -5,6 +5,7 @@ Run from the experiment folder (needs eeg_pilot.py and the stimuli CSV next to i
 
     python audio_durations.py
     python audio_durations.py --stim stimuli_es_with_audio.csv
+    python audio_durations.py --audio-dir audio_fast        # check the sped-up clips
 
 Writes audio_durations.csv (one row per scenario) next to this script.
 Only the standard library is needed for .wav files (soundfile is used for other formats).
@@ -15,6 +16,7 @@ import os
 import statistics as st
 import wave
 
+import eeg_pilot
 from eeg_pilot import load_stimuli, resolve_behavior, find_intros
 
 
@@ -37,7 +39,9 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser()
     ap.add_argument("--stim", default=os.path.join(here, "stimuli_es_with_audio.csv"))
+    ap.add_argument("--audio-dir", default="audio", help="folder with behaviors/ and intros/ (e.g. audio_fast)")
     args = ap.parse_args()
+    eeg_pilot.AUDIO_DIR = args.audio_dir
 
     stim = load_stimuli(args.stim)
     base = os.path.dirname(os.path.abspath(args.stim))
@@ -96,4 +100,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
