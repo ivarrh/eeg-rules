@@ -69,16 +69,16 @@ NAME_TO_TEMPLATE = {"letter": 1, "wrong": 2, "moral": 2, "rule": 3}
 
 # Literal (letter) question per scene, translated from the mouse-tracking start pages. CHECK WORDING.
 LITERAL_Q = {
-    "shoes": "¿Llevó esta persona zapatos dentro de casa?",
-    "cars": "¿Metió esta persona un coche en el parque?",
-    "sleep": "¿Durmió esta persona en un banco de la estación?",
-    "phone": "¿Usó esta persona el teléfono en clase?",
-    "shoot": "¿Disparó esta persona a un ciervo?",
-    "authorisation": "¿Entró esta persona en el laboratorio sin ser personal del laboratorio?",
-    "drinking": "¿Condujo esta persona con alguna tasa de alcohol?",
-    "dogs": "¿Llevó esta persona un perro al restaurante?",
+    "shoes": "¿Llevó la persona zapatos dentro de casa?",
+    "cars": "¿Metió la persona un coche en el parque?",
+    "sleep": "¿Durmió la persona en un banco de la estación?",
+    "phone": "¿Usó la persona el teléfono en clase?",
+    "shoot": "¿Disparó la persona a un ciervo?",
+    "authorisation": "¿Entró una persona en el laboratorio sin acreditación?",
+    "drinking": "¿Condujo la persona con alguna tasa de alcohol?",
+    "dogs": "¿Llevó la persona un perro al restaurante?",
 }
-MORAL_Q = "En tu opinión personal, ¿fue moralmente incorrecto el comportamiento de esta persona?"
+MORAL_Q = "¿Es moralmente incorrecto el comportamiento?"
 RULE_Q = "¿Violó esta persona la regla?"
 
 LABEL_YES, LABEL_NO = "SÍ", "NO"
